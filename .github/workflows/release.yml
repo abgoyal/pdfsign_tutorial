@@ -1,0 +1,150 @@
+# =============================================================================
+# PDF Signing Tools - Release Workflow
+# =============================================================================
+# Triggers on tags matching: release_YYYYMMDDHHMM (e.g., release_202512311612)
+# Runs walkthrough tests and creates GitHub release with binaries
+# =============================================================================
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'release_*'
+
+permissions:
+  contents: write
+
+jobs:
+  test-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.25'
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y poppler-utils libnss3-tools openssl
+
+      - name: Download Go dependencies
+        run: make tidy
+
+      - name: Run walkthrough tests
+        id: walkthrough
+        run: |
+          chmod +x walkthrough.sh
+          ./walkthrough.sh 2>&1 | tee walkthrough.log
+          # Check if all tests passed
+          if grep -q "All PDF signing tools are working correctly" walkthrough.log; then
+            echo "status=success" >> $GITHUB_OUTPUT
+          else
+            echo "status=failed" >> $GITHUB_OUTPUT
+            exit 1
+          fi
+
+      - name: Clean test artifacts
+        run: make clean-test
+
+      - name: Build binaries for all platforms
+        run: make build-all
+
+      - name: List built binaries
+        run: |
+          echo "Built binaries:"
+          ls -lh build/
+
+      - name: Create release archives
+        run: |
+          cd build
+          # Linux amd64
+          tar -czvf pdfsign-linux-amd64.tar.gz \
+            pdfsign-demo-linux-amd64 \
+            pdfsign-linux-amd64 \
+            pdfsign-cert-linux-amd64
+          # Linux arm64
+          tar -czvf pdfsign-linux-arm64.tar.gz \
+            pdfsign-demo-linux-arm64 \
+            pdfsign-linux-arm64 \
+            pdfsign-cert-linux-arm64
+          # macOS amd64
+          tar -czvf pdfsign-darwin-amd64.tar.gz \
+            pdfsign-demo-darwin-amd64 \
+            pdfsign-darwin-amd64 \
+            pdfsign-cert-darwin-amd64
+          # macOS arm64
+          tar -czvf pdfsign-darwin-arm64.tar.gz \
+            pdfsign-demo-darwin-arm64 \
+            pdfsign-darwin-arm64 \
+            pdfsign-cert-darwin-arm64
+          # Windows amd64
+          zip pdfsign-windows-amd64.zip \
+            pdfsign-demo-windows-amd64.exe \
+            pdfsign-windows-amd64.exe \
+            pdfsign-cert-windows-amd64.exe
+
+      - name: Extract version from tag
+        id: version
+        run: |
+          TAG=${GITHUB_REF#refs/tags/}
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+          # Extract date from release_YYYYMMDDHHMM format
+          DATE=$(echo $TAG | sed 's/release_//' | sed 's/\([0-9]\{4\}\)\([0-9]\{2\}\)\([0-9]\{2\}\)\([0-9]\{2\}\)\([0-9]\{2\}\)/\1-\2-\3 \4:\5/')
+          echo "date=$DATE" >> $GITHUB_OUTPUT
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Release ${{ steps.version.outputs.tag }}"
+          body: |
+            ## PDF Signing Tools Release
+
+            **Tag:** ${{ steps.version.outputs.tag }}
+            **Date:** ${{ steps.version.outputs.date }}
+
+            ### What's Included
+
+            Three PDF signing tools:
+            - **pdfsign-demo** - Tutorial: Create PDF from scratch and sign it
+            - **pdfsign** - Sign any existing PDF with incremental updates
+            - **pdfsign-cert** - Sign with external certificate (PEM or PKCS#12)
+
+            ### Platforms
+
+            - Linux (amd64, arm64)
+            - macOS (amd64, arm64)
+            - Windows (amd64)
+
+            ### Verification
+
+            All tools passed the walkthrough tests. See `walkthrough.log` for details.
+
+            ### Quick Start
+
+            ```bash
+            # Sign a PDF with self-signed certificate
+            ./pdfsign input.pdf output.pdf
+
+            # Sign with external certificate
+            ./pdfsign-cert -cert cert.pem -key key.pem input.pdf output.pdf
+
+            # Verify signature
+            pdfsig -nocert output.pdf
+            ```
+          files: |
+            build/pdfsign-linux-amd64.tar.gz
+            build/pdfsign-linux-arm64.tar.gz
+            build/pdfsign-darwin-amd64.tar.gz
+            build/pdfsign-darwin-arm64.tar.gz
+            build/pdfsign-windows-amd64.zip
+            walkthrough.log
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

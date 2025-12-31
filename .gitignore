@@ -1,0 +1,27 @@
+# =============================================================================
+# PDF Signing Tools - .gitignore
+# =============================================================================
+
+# Build output
+/build/
+
+# Test output (all walkthrough artifacts)
+/workdir/
+
+# Go
+*.test
+*.out
+coverage.html
+coverage.txt
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.claude/
+
+# OS
+.DS_Store
+Thumbs.db
