@@ -25,8 +25,8 @@ P12_PASS = changeit
 # Default target
 all: build
 
-# Shared source file
-SHARED_SRC = pkcs7.go
+# Shared source files
+SHARED_SRC = pkcs7.go cades.go
 
 # Build all binaries (real file targets)
 $(BUILD_DIR)/$(DEMO_BIN): demo.go $(SHARED_SRC)

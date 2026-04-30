@@ -40,6 +40,9 @@ import (
 	"time"
 )
 
+// timeNow is a variable for testing (allows mocking)
+var timeNow = time.Now
+
 // Size of signature placeholder in hex characters (8KB binary = 16KB hex)
 const signaturePlaceholderSize = 16384
 
@@ -119,7 +122,7 @@ func createPKCS7Signature(data []byte, key *rsa.PrivateKey, certs []*x509.Certif
 	//   - contentType: what type of data is signed (always "data" for PDF)
 	//   - signingTime: when the signature was created
 	//   - messageDigest: the hash of the signed data
-	signingTime := time.Now().UTC()
+	signingTime := timeNow().UTC()
 	signedAttrs := []pkcs7Attribute{
 		{Type: oidContentType, Values: []asn1.RawValue{{FullBytes: mustMarshal(oidData)}}},
 		{Type: oidSigningTime, Values: []asn1.RawValue{{FullBytes: mustMarshal(signingTime)}}},

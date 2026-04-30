@@ -8,10 +8,14 @@
 // Usage (after make build):
 //   ./build/pdfsign-cert -cert cert.pem -key key.pem input.pdf [output.pdf]
 //   ./build/pdfsign-cert -p12 signer.p12 -password changeit input.pdf [output.pdf]
+//   ./build/pdfsign-cert -subfilter pkcs7 -p12 signer.p12 -password changeit input.pdf
 //
 // Or with go run:
-//   go run signcert.go pkcs7.go -cert cert.pem -key key.pem input.pdf [output.pdf]
-//   go run signcert.go pkcs7.go -p12 signer.p12 -password changeit input.pdf [output.pdf]
+//   go run signcert.go pkcs7.go cades.go -cert cert.pem -key key.pem input.pdf [output.pdf]
+//   go run signcert.go pkcs7.go cades.go -p12 signer.p12 -password changeit input.pdf [output.pdf]
+//
+// Options:
+//   -subfilter string   Signature type: 'pkcs7' or 'cades' (default: cades)
 //
 // Create test certificates with:
 //   # Create CA
@@ -62,6 +66,7 @@ func main() {
 	p12File := flag.String("p12", "", "Path to PKCS#12 (.p12/.pfx) file")
 	password := flag.String("password", "", "Password for PKCS#12 file")
 	chainFile := flag.String("chain", "", "Path to CA certificate chain PEM file (optional)")
+	subfilter := flag.String("subfilter", "cades", "Signature type: 'pkcs7' or 'cades' (default: cades)")
 
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "Usage: %s [options] <input.pdf> [output.pdf]\n\n", os.Args[0])
@@ -71,12 +76,25 @@ func main() {
 		fmt.Fprintf(os.Stderr, "  %s -cert cert.pem -key key.pem document.pdf\n", os.Args[0])
 		fmt.Fprintf(os.Stderr, "  %s -p12 signer.p12 -password secret document.pdf signed.pdf\n", os.Args[0])
 		fmt.Fprintf(os.Stderr, "  %s -cert cert.pem -key key.pem -chain ca-cert.pem document.pdf\n", os.Args[0])
+		fmt.Fprintf(os.Stderr, "  %s -subfilter pkcs7 -p12 signer.p12 -password secret document.pdf\n", os.Args[0])
 	}
 
 	flag.Parse()
 
 	if flag.NArg() < 1 {
 		flag.Usage()
+		os.Exit(1)
+	}
+
+	// Validate subfilter
+	useCAdES := true
+	switch *subfilter {
+	case "cades", "CADES", "CAdES":
+		useCAdES = true
+	case "pkcs7", "PKCS7":
+		useCAdES = false
+	default:
+		fmt.Fprintf(os.Stderr, "Error: invalid subfilter '%s'. Use 'pkcs7' or 'cades'\n", *subfilter)
 		os.Exit(1)
 	}
 
@@ -136,7 +154,7 @@ func main() {
 	}
 
 	// Create incremental update with signature
-	pdfWithSig, byteRangeOffset, contentsStart, contentsEnd := createIncrementalUpdate(doc)
+	pdfWithSig, byteRangeOffset, contentsStart, contentsEnd := createIncrementalUpdate(doc, useCAdES)
 
 	// Calculate and write ByteRange
 	byteRange := [4]int{0, contentsStart, contentsEnd, len(pdfWithSig) - contentsEnd}
@@ -149,7 +167,12 @@ func main() {
 
 	// Create signature (with certificate chain)
 	allCerts := append([]*x509.Certificate{certificate}, chainCerts...)
-	signature := createPKCS7Signature(dataToSign, privateKey, allCerts)
+	var signature []byte
+	if useCAdES {
+		signature = createCAdESSignature(dataToSign, privateKey, allCerts)
+	} else {
+		signature = createPKCS7Signature(dataToSign, privateKey, allCerts)
+	}
 
 	// Insert signature
 	signatureHex := strings.ToUpper(hex.EncodeToString(signature))
@@ -363,7 +386,7 @@ func parsePDF(data []byte) (*pdfDocument, error) {
 // INCREMENTAL UPDATE (same as sign.go)
 // =============================================================================
 
-func createIncrementalUpdate(doc *pdfDocument) ([]byte, int, int, int) {
+func createIncrementalUpdate(doc *pdfDocument, useCAdES bool) ([]byte, int, int, int) {
 	var buf bytes.Buffer
 	buf.Write(doc.Data)
 	if doc.Data[len(doc.Data)-1] != '\n' {
@@ -376,11 +399,17 @@ func createIncrementalUpdate(doc *pdfDocument) ([]byte, int, int, int) {
 
 	offsets := make(map[int]int)
 
+	// Determine SubFilter based on signature type
+	subFilter := "/ETSI.CAdES.detached"
+	if !useCAdES {
+		subFilter = "/adbe.pkcs7.detached"
+	}
+
 	offsets[sigDictObjNum] = buf.Len()
 	buf.WriteString(fmt.Sprintf("%d 0 obj\n", sigDictObjNum))
 	buf.WriteString("<< /Type /Sig\n")
 	buf.WriteString("   /Filter /Adobe.PPKLite\n")
-	buf.WriteString("   /SubFilter /adbe.pkcs7.detached\n")
+	buf.WriteString(fmt.Sprintf("   /SubFilter %s\n", subFilter))
 	buf.WriteString("   /ByteRange ")
 	byteRangeOffset := buf.Len()
 	buf.WriteString("[0 0000000000 0000000000 0000000000]\n")

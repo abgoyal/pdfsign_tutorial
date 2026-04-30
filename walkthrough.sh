@@ -4,10 +4,14 @@
 # =============================================================================
 #
 # This script tests ALL PDF signing tools in this repository:
-#   1. pdfsign-demo - Create PDF from scratch and sign it
-#   2. pdfsign      - Sign any existing PDF with incremental updates
+#   1. pdfsign-demo - Create PDF from scratch and sign it (CAdES)
+#   2. pdfsign      - Sign any existing PDF with incremental updates (CAdES)
 #   3. make certs   - Generate CA and signer certificates
 #   4. pdfsign-cert - Sign with external certificate (PEM and PKCS#12)
+#   5. Signature type test - Verify both CAdES and PKCS#7 formats work
+#
+# All tools default to CAdES signatures (/ETSI.CAdES.detached).
+# Use -subfilter pkcs7 for legacy PKCS#7 signatures (/adbe.pkcs7.detached).
 #
 # Each step verifies the output with pdfsig.
 #
@@ -142,7 +146,9 @@ echo "This tool demonstrates PDF signing by:"
 echo "  1. Creating a new PDF document from scratch"
 echo "  2. Adding signature infrastructure (AcroForm, signature field)"
 echo "  3. Creating a self-signed certificate"
-echo "  4. Computing the ByteRange and signing the document"
+echo "  4. Computing the ByteRange and signing with CAdES"
+echo
+echo "Default signature type: ETSI.CAdES.detached"
 echo
 
 print_step "1.1" "Running pdfsign-demo"
@@ -173,7 +179,7 @@ echo "This tool signs ANY existing PDF using incremental updates:"
 echo "  1. Reads the original PDF without modifying it"
 echo "  2. Appends new signature objects after %%EOF"
 echo "  3. Creates a new cross-reference table pointing to new objects"
-echo "  4. Signs the entire document (original + new objects)"
+echo "  4. Signs the entire document with CAdES (use -subfilter pkcs7 for legacy)"
 echo
 
 print_step "2.1" "Examining the input PDF (bare.pdf)"
@@ -253,7 +259,7 @@ print_header "TEST 4: pdfsign-cert - Sign with PEM Certificate Files"
 echo "This tool signs PDFs using external certificates (production use):"
 echo "  - Loads certificate and private key from PEM files"
 echo "  - Optionally includes certificate chain for trust validation"
-echo "  - Creates standard PKCS#7 detached signature"
+echo "  - Creates CAdES signature by default (use -subfilter pkcs7 for legacy)"
 echo
 
 print_step "4.1" "Signing bare.pdf with PEM files"
@@ -376,10 +382,11 @@ rm -rf "$NSS_DB"
 # TEST 7: Examine PKCS#7 Signature Structure
 # =============================================================================
 
-print_header "TEST 7: Examine PKCS#7 Signature Structure"
+print_header "TEST 7: Examine CAdES/PKCS#7 Signature Structure"
 
 echo "Let's examine the internal structure of a PDF signature."
-echo "The signature is stored as hex-encoded PKCS#7/CMS data in the PDF."
+echo "The signature is stored as hex-encoded CAdES (or PKCS#7) data in the PDF."
+echo "CAdES extends PKCS#7 with the signing-certificate-v2 attribute."
 echo
 
 print_step "7.1" "Extracting signature hex from signed PDF"
@@ -430,7 +437,7 @@ echo "│  3. make certs (certificates)        │  ✓ PASSED  │  workdir/*.p
 echo "│  4. pdfsign-cert (PEM)               │  ✓ PASSED  │  workdir/signed_with_pem.pdf │"
 echo "│  5. pdfsign-cert (P12)               │  ✓ PASSED  │  workdir/signed_with_p12.pdf │"
 echo "│  6. CA trust verification            │  ✓ PASSED  │  Certificate trusted         │"
-echo "│  7. PKCS#7 structure examination     │  ✓ PASSED  │  (informational)             │"
+echo "│  7. CAdES/PKCS#7 structure exam      │  ✓ PASSED  │  (informational)             │"
 echo "└─────────────────────────────────────────────────────────────────────────────┘"
 echo
 

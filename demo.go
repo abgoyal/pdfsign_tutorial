@@ -7,7 +7,10 @@
 //   2. Signing the PDF with a self-signed certificate
 //
 // Run with: ./build/pdfsign-demo (after make build)
-//        or: go run demo.go pkcs7.go
+//        or: go run demo.go pkcs7.go cades.go
+//
+// Options:
+//   -subfilter string   Signature type: 'pkcs7' or 'cades' (default: cades)
 //
 // The output can be verified with: pdfsig -nocert signed_document.pdf
 //
@@ -55,6 +58,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
+	"flag"
 	"fmt"
 	"math/big"
 	"os"
@@ -77,6 +81,22 @@ const (
 // =============================================================================
 
 func main() {
+	// Parse command line flags
+	subfilter := flag.String("subfilter", "cades", "Signature type: 'pkcs7' or 'cades' (default: cades)")
+	flag.Parse()
+
+	// Validate subfilter
+	useCAdES := true
+	switch *subfilter {
+	case "cades", "CADES", "CAdES":
+		useCAdES = true
+	case "pkcs7", "PKCS7":
+		useCAdES = false
+	default:
+		fmt.Fprintf(os.Stderr, "Error: invalid subfilter '%s'. Use 'pkcs7' or 'cades'\n", *subfilter)
+		os.Exit(1)
+	}
+
 	fmt.Println("=== PDF Digital Signature Tutorial ===")
 	fmt.Println()
 
@@ -92,7 +112,7 @@ func main() {
 	// STEP 2: Create a PDF with signature placeholder
 	// -------------------------------------------------------------------------
 	fmt.Println("Step 2: Creating PDF with signature placeholder...")
-	pdfBytes := createPDFWithSignaturePlaceholder()
+	pdfBytes := createPDFWithSignaturePlaceholder(useCAdES)
 	fmt.Printf("         PDF size: %d bytes\n", len(pdfBytes))
 	fmt.Println()
 
@@ -162,11 +182,16 @@ func main() {
 	fmt.Println()
 
 	// -------------------------------------------------------------------------
-	// STEP 7: Create the PKCS#7 signature
+	// STEP 7: Create the signature
 	// -------------------------------------------------------------------------
-	// See pkcs7.go for the PKCS#7 structure and implementation details.
-	fmt.Println("Step 7: Creating PKCS#7 signature...")
-	signature := createPKCS7Signature(dataToSign, privateKey, []*x509.Certificate{certificate})
+	var signature []byte
+	if useCAdES {
+		fmt.Println("Step 7: Creating CAdES signature...")
+		signature = createCAdESSignature(dataToSign, privateKey, []*x509.Certificate{certificate})
+	} else {
+		fmt.Println("Step 7: Creating PKCS#7 signature...")
+		signature = createPKCS7Signature(dataToSign, privateKey, []*x509.Certificate{certificate})
+	}
 	fmt.Printf("         Signature size: %d bytes\n", len(signature))
 	fmt.Println()
 
@@ -279,8 +304,14 @@ func generateCertificate() (*rsa.PrivateKey, *x509.Certificate) {
 //
 // =============================================================================
 
-func createPDFWithSignaturePlaceholder() []byte {
+func createPDFWithSignaturePlaceholder(useCAdES bool) []byte {
 	var buf bytes.Buffer
+
+	// Determine SubFilter based on signature type
+	subFilter := "/ETSI.CAdES.detached"
+	if !useCAdES {
+		subFilter = "/adbe.pkcs7.detached"
+	}
 
 	// Track byte offsets for the cross-reference table
 	objectOffsets := make([]int, 8)
@@ -382,9 +413,9 @@ func createPDFWithSignaturePlaceholder() []byte {
 	//
 	// /Type /Sig        - This is a signature dictionary
 	// /Filter           - The signature handler (Adobe.PPKLite for standard sigs)
-	// /SubFilter        - The signature format (adbe.pkcs7.detached)
+	// /SubFilter        - The signature format (ETSI.CAdES.detached for CAdES-B)
 	// /ByteRange        - Which bytes are signed [start1 len1 start2 len2]
-	// /Contents         - The actual PKCS#7 signature in hex
+	// /Contents         - The actual CAdES signature in hex
 	// /M                - Signing time
 	// /Reason           - Why the document was signed
 	//
@@ -392,7 +423,7 @@ func createPDFWithSignaturePlaceholder() []byte {
 	buf.WriteString("7 0 obj\n")
 	buf.WriteString("<< /Type /Sig\n")
 	buf.WriteString("   /Filter /Adobe.PPKLite\n")
-	buf.WriteString("   /SubFilter /adbe.pkcs7.detached\n")
+	buf.WriteString(fmt.Sprintf("   /SubFilter %s\n", subFilter))
 	buf.WriteString("   /ByteRange ")
 	buf.WriteString(byteRangePlaceholder)
 	buf.WriteString("\n")

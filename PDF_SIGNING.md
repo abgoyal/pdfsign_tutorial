@@ -7,14 +7,15 @@ This repository demonstrates how PDF digital signatures work with educational Go
 1. [Quick Start](#quick-start)
 2. [Complete Walkthrough](#complete-walkthrough)
 3. [What is a PDF Digital Signature?](#what-is-a-pdf-digital-signature)
-4. [The ByteRange Concept](#the-byterange-concept)
-5. [PDF Structure for Signatures](#pdf-structure-for-signatures)
-6. [PKCS#7 Signature Structure](#pkcs7-signature-structure)
-7. [Two Signing Methods](#two-signing-methods)
-8. [Implementation Details](#implementation-details)
-9. [Verification](#verification)
-10. [Files](#files)
-11. [Using Real Certificates](#using-real-certificates)
+4. [Signature Types: CAdES vs PKCS#7](#signature-types-cades-vs-pkcs7)
+5. [The ByteRange Concept](#the-byterange-concept)
+6. [PDF Structure for Signatures](#pdf-structure-for-signatures)
+7. [CAdES/PKCS#7 Signature Structure](#cadespkcs7-signature-structure)
+8. [Two Signing Methods](#two-signing-methods)
+9. [Implementation Details](#implementation-details)
+10. [Verification](#verification)
+11. [Files](#files)
+12. [Using Real Certificates](#using-real-certificates)
 
 ---
 
@@ -24,13 +25,16 @@ This repository demonstrates how PDF digital signatures work with educational Go
 # Build the tools
 make build
 
-# Create and sign a new PDF (self-signed certificate)
+# Create and sign a new PDF (self-signed certificate, CAdES signature)
 ./build/pdfsign-demo
 pdfsig -nocert signed_document.pdf
 
-# Sign an existing PDF (self-signed certificate)
+# Sign an existing PDF (self-signed certificate, CAdES signature)
 ./build/pdfsign bare.pdf output.pdf
 pdfsig -nocert output.pdf
+
+# Sign with PKCS#7 instead of CAdES (legacy format)
+./build/pdfsign -subfilter pkcs7 bare.pdf output.pdf
 
 # Sign with CA-issued certificate
 make certs                    # Generate CA + signer certs in workdir/
@@ -41,6 +45,8 @@ pdfsig -nocert signed.pdf
 # Run complete test suite
 make test
 ```
+
+**Note:** All tools default to CAdES signatures (`/ETSI.CAdES.detached`). Use `-subfilter pkcs7` for legacy PKCS#7 signatures (`/adbe.pkcs7.detached`).
 
 ---
 
@@ -91,9 +97,8 @@ Step 6: Extracting bytes to sign...
          Part 2: bytes 17203-17504 (302 bytes)
          Total data to sign: 1119 bytes
 
-Step 7: Creating PKCS#7 signature...
-         Data SHA-256: 908324178181e5ac...
-         Signature size: 1357 bytes
+Step 7: Creating CAdES signature...
+         Signature size: 1515 bytes
 
 Step 8: Inserting signature into PDF...
          Signature hex: 2714 characters
@@ -117,7 +122,7 @@ Signature #1:
   - Signer full Distinguished Name: CN=PDF Signing Demo,O=Tutorial Example
   - Signing Time: Dec 28 2025 16:54:14
   - Signing Hash Algorithm: SHA-256
-  - Signature Type: adbe.pkcs7.detached
+  - Signature Type: ETSI.CAdES.detached
   - Signed Ranges: [0 - 817], [17203 - 17505]
   - Total document signed
   - Signature Validation: Signature is Valid.
@@ -165,8 +170,8 @@ Step 5: Writing ByteRange values...
 Step 6: Extracting bytes to sign...
          Signing 1159 bytes
 
-Step 7: Creating PKCS#7 signature...
-         Signature: 1303 bytes
+Step 7: Creating CAdES signature...
+         Signature: 1438 bytes
 
 Step 8: Inserting signature...
 
@@ -188,7 +193,7 @@ Signature #1:
   - Signer full Distinguished Name: CN=PDF Signer,O=Test
   - Signing Time: Dec 28 2025 16:54:22
   - Signing Hash Algorithm: SHA-256
-  - Signature Type: adbe.pkcs7.detached
+  - Signature Type: ETSI.CAdES.detached
   - Signed Ranges: [0 - 725], [17111 - 17545]
   - Total document signed
   - Signature Validation: Signature is Valid.
@@ -277,7 +282,7 @@ Signature #1:
   - Signer full Distinguished Name: C=US,O=Test,CN=Document Signer
   - Signing Time: Dec 31 2025 11:00:00
   - Signing Hash Algorithm: SHA-256
-  - Signature Type: adbe.pkcs7.detached
+  - Signature Type: ETSI.CAdES.detached
   - Signed Ranges: [0 - 725], [17111 - 17545]
   - Total document signed
   - Signature Validation: Signature is Valid.
@@ -303,7 +308,7 @@ Signature #1:
   - Signer full Distinguished Name: C=US,O=Test,CN=Document Signer
   - Signing Time: Dec 31 2025 11:00:00
   - Signing Hash Algorithm: SHA-256
-  - Signature Type: adbe.pkcs7.detached
+  - Signature Type: ETSI.CAdES.detached
   - Signed Ranges: [0 - 725], [17111 - 17545]
   - Total document signed
   - Signature Validation: Signature is Valid.
@@ -377,6 +382,47 @@ PDF signatures use **PKCS#7/CMS** (Cryptographic Message Syntax), the same stand
 
 ---
 
+## Signature Types: CAdES vs PKCS#7
+
+This toolkit supports two signature formats, controlled by the `-subfilter` flag:
+
+### CAdES (default): `/ETSI.CAdES.detached`
+
+**CAdES** (CMS Advanced Electronic Signatures) is the modern standard defined by ETSI. It extends basic PKCS#7 with additional attributes for long-term validation and EU compliance.
+
+```bash
+# CAdES signature (default)
+./build/pdfsign bare.pdf output.pdf
+./build/pdfsign -subfilter cades bare.pdf output.pdf
+```
+
+**Key addition:** The `signing-certificate-v2` attribute (RFC 5035) which:
+- Contains a SHA-256 hash of the signing certificate
+- Includes issuer and serial number reference
+- Cryptographically binds the certificate to the signature
+- Prevents certificate substitution attacks
+- Required for EU eIDAS compliance
+
+### PKCS#7 (legacy): `/adbe.pkcs7.detached`
+
+Basic **PKCS#7** detached signature. Widely supported but lacks the certificate binding of CAdES.
+
+```bash
+# PKCS#7 signature (legacy)
+./build/pdfsign -subfilter pkcs7 bare.pdf output.pdf
+```
+
+### When to use which?
+
+| Format | Use Case |
+|--------|----------|
+| **CAdES** (default) | Modern applications, EU compliance, long-term archival |
+| **PKCS#7** | Legacy system compatibility, older PDF readers |
+
+Both formats are cryptographically valid and will show "Signature is Valid" in pdfsig.
+
+---
+
 ## The ByteRange Concept
 
 The most important concept in PDF signing is the **ByteRange**.
@@ -416,22 +462,22 @@ Document Catalog (/Type /Catalog)
         └── Signature Field Widget (/FT /Sig)
             └── /V → Signature Dictionary
                 ├── /Filter /Adobe.PPKLite
-                ├── /SubFilter /adbe.pkcs7.detached
+                ├── /SubFilter /ETSI.CAdES.detached  (or /adbe.pkcs7.detached)
                 ├── /ByteRange [0 X Y Z]
-                └── /Contents <hex-encoded PKCS#7>
+                └── /Contents <hex-encoded CAdES/PKCS#7>
 ```
 
 ---
 
-## PKCS#7 Signature Structure
+## CAdES/PKCS#7 Signature Structure
 
 ```
 ContentInfo (OID: signedData)
 └── SignedData
-    ├── version: 1
+    ├── version: 3 (CAdES) or 1 (PKCS#7)
     ├── digestAlgorithms: [SHA-256]
     ├── encapContentInfo: (empty - detached signature)
-    ├── certificates: [signer's certificate]
+    ├── certificates: [signer's certificate + chain]
     └── signerInfos
         └── SignerInfo
             ├── signerIdentifier: issuer + serial
@@ -439,12 +485,17 @@ ContentInfo (OID: signedData)
             ├── signedAttrs:
             │   ├── contentType: data
             │   ├── signingTime: timestamp
-            │   └── messageDigest: SHA-256(PDF bytes)
+            │   ├── messageDigest: SHA-256(PDF bytes)
+            │   └── signing-certificate-v2: [CAdES only]
+            │       ├── certHash: SHA-256(certificate)
+            │       └── issuerSerial: issuer + serial
             ├── signatureAlgorithm: RSA-SHA256
             └── signature: RSA(SHA-256(signedAttrs))
 ```
 
 **Key Point**: We sign the ATTRIBUTES, not the PDF directly. The `messageDigest` attribute contains the hash of the PDF data.
+
+**CAdES addition**: The `signing-certificate-v2` attribute binds the signing certificate to the signature, preventing substitution attacks.
 
 ---
 
@@ -558,7 +609,7 @@ Signature #1:
   - Signer Certificate Common Name: Document Signer
   - Signing Time: Dec 28 2025 17:15:00
   - Signing Hash Algorithm: SHA-256
-  - Signature Type: adbe.pkcs7.detached
+  - Signature Type: ETSI.CAdES.detached
   - Signed Ranges: [0 - 817], [17203 - 17505]
   - Total document signed
   - Signature Validation: Signature is Valid.
@@ -576,6 +627,8 @@ See [Walkthrough 3](#walkthrough-3-create-ca-and-sign-with-real-certificate) for
 | `demo.go` | Tutorial: Create and sign a PDF from scratch |
 | `sign.go` | Tutorial: Sign any existing PDF using incremental updates |
 | `signcert.go` | Production: Sign PDF with external certificate (PEM or PKCS#12) |
+| `pkcs7.go` | PKCS#7 (CMS) signature creation |
+| `cades.go` | CAdES signature creation (extends PKCS#7 with signing-certificate-v2) |
 | `Makefile` | Build system (`make build`, `make test`, `make certs`, `make nssdb`, `make clean`) |
 | `walkthrough.sh` | Complete test script that exercises all tools |
 | `bare.pdf` | Sample unsigned PDF for testing |

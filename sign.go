@@ -7,7 +7,10 @@
 // infrastructure without modifying the original content.
 //
 // Run with: ./build/pdfsign input.pdf [output.pdf] (after make build)
-//        or: go run sign.go pkcs7.go input.pdf [output.pdf]
+//        or: go run sign.go pkcs7.go cades.go input.pdf [output.pdf]
+//
+// Options:
+//   -subfilter string   Signature type: 'pkcs7' or 'cades' (default: cades)
 //
 // The output can be verified with: pdfsig -nocert output.pdf
 //
@@ -63,6 +66,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
+	"flag"
 	"fmt"
 	"math/big"
 	"os"
@@ -80,20 +84,40 @@ func main() {
 	// -------------------------------------------------------------------------
 	// Parse command line arguments
 	// -------------------------------------------------------------------------
-	if len(os.Args) < 2 {
-		fmt.Println("PDF Signing Tool - Sign any PDF using incremental updates")
-		fmt.Println()
-		fmt.Println("Usage: pdfsign <input.pdf> [output.pdf]")
-		fmt.Println()
-		fmt.Println("This tool adds a digital signature to any PDF file,")
-		fmt.Println("even if it doesn't have a pre-existing signature field.")
+	subfilter := flag.String("subfilter", "cades", "Signature type: 'pkcs7' or 'cades' (default: cades)")
+
+	flag.Usage = func() {
+		fmt.Fprintf(os.Stderr, "PDF Signing Tool - Sign any PDF using incremental updates\n\n")
+		fmt.Fprintf(os.Stderr, "Usage: %s [options] <input.pdf> [output.pdf]\n\n", os.Args[0])
+		fmt.Fprintf(os.Stderr, "This tool adds a digital signature to any PDF file,\n")
+		fmt.Fprintf(os.Stderr, "even if it doesn't have a pre-existing signature field.\n\n")
+		fmt.Fprintf(os.Stderr, "Options:\n")
+		flag.PrintDefaults()
+	}
+
+	flag.Parse()
+
+	if flag.NArg() < 1 {
+		flag.Usage()
 		os.Exit(1)
 	}
 
-	inputFile := os.Args[1]
+	// Validate subfilter
+	useCAdES := true
+	switch *subfilter {
+	case "cades", "CADES", "CAdES":
+		useCAdES = true
+	case "pkcs7", "PKCS7":
+		useCAdES = false
+	default:
+		fmt.Fprintf(os.Stderr, "Error: invalid subfilter '%s'. Use 'pkcs7' or 'cades'\n", *subfilter)
+		os.Exit(1)
+	}
+
+	inputFile := flag.Arg(0)
 	outputFile := "signed_" + inputFile
-	if len(os.Args) > 2 {
-		outputFile = os.Args[2]
+	if flag.NArg() > 1 {
+		outputFile = flag.Arg(1)
 	}
 
 	fmt.Println("=== PDF Signing Tool (Incremental Update) ===")
@@ -134,7 +158,7 @@ func main() {
 	// STEP 3: Create incremental update with signature placeholder
 	// -------------------------------------------------------------------------
 	fmt.Println("Step 3: Adding signature via incremental update...")
-	pdfWithSig, byteRangeOffset, contentsStart, contentsEnd := createIncrementalUpdate(doc)
+	pdfWithSig, byteRangeOffset, contentsStart, contentsEnd := createIncrementalUpdate(doc, useCAdES)
 	fmt.Printf("         Added signature dictionary and field\n")
 	fmt.Printf("         Updated Catalog with AcroForm\n")
 	fmt.Printf("         New PDF size: %d bytes\n", len(pdfWithSig))
@@ -173,10 +197,16 @@ func main() {
 	fmt.Println()
 
 	// -------------------------------------------------------------------------
-	// STEP 7: Create PKCS#7 signature
+	// STEP 7: Create signature
 	// -------------------------------------------------------------------------
-	fmt.Println("Step 7: Creating PKCS#7 signature...")
-	signature := createPKCS7Signature(dataToSign, privateKey, []*x509.Certificate{certificate})
+	var signature []byte
+	if useCAdES {
+		fmt.Println("Step 7: Creating CAdES signature...")
+		signature = createCAdESSignature(dataToSign, privateKey, []*x509.Certificate{certificate})
+	} else {
+		fmt.Println("Step 7: Creating PKCS#7 signature...")
+		signature = createPKCS7Signature(dataToSign, privateKey, []*x509.Certificate{certificate})
+	}
 	fmt.Printf("         Signature: %d bytes\n", len(signature))
 	fmt.Println()
 
@@ -300,7 +330,7 @@ func parsePDF(data []byte) (*pdfDocument, error) {
 //
 // =============================================================================
 
-func createIncrementalUpdate(doc *pdfDocument) ([]byte, int, int, int) {
+func createIncrementalUpdate(doc *pdfDocument, useCAdES bool) ([]byte, int, int, int) {
 	var buf bytes.Buffer
 
 	// Start with the original PDF
@@ -320,6 +350,12 @@ func createIncrementalUpdate(doc *pdfDocument) ([]byte, int, int, int) {
 	// Track byte offsets of new objects
 	offsets := make(map[int]int)
 
+	// Determine SubFilter based on signature type
+	subFilter := "/ETSI.CAdES.detached"
+	if !useCAdES {
+		subFilter = "/adbe.pkcs7.detached"
+	}
+
 	// -------------------------------------------------------------------------
 	// New Object: Signature Dictionary
 	// -------------------------------------------------------------------------
@@ -327,9 +363,9 @@ func createIncrementalUpdate(doc *pdfDocument) ([]byte, int, int, int) {
 	//
 	// /Type /Sig           - This is a signature
 	// /Filter              - Signature handler
-	// /SubFilter           - Signature format (PKCS#7 detached)
+	// /SubFilter           - Signature format (CAdES or PKCS#7 detached)
 	// /ByteRange           - Which bytes are signed (placeholder for now)
-	// /Contents            - The PKCS#7 signature (placeholder for now)
+	// /Contents            - The signature (placeholder for now)
 	// /Reason              - Why the document was signed
 	// /M                   - Signing time
 	//
@@ -337,7 +373,7 @@ func createIncrementalUpdate(doc *pdfDocument) ([]byte, int, int, int) {
 	buf.WriteString(fmt.Sprintf("%d 0 obj\n", sigDictObjNum))
 	buf.WriteString("<< /Type /Sig\n")
 	buf.WriteString("   /Filter /Adobe.PPKLite\n")
-	buf.WriteString("   /SubFilter /adbe.pkcs7.detached\n")
+	buf.WriteString(fmt.Sprintf("   /SubFilter %s\n", subFilter))
 	buf.WriteString("   /ByteRange ")
 	byteRangeOffset := buf.Len()
 	buf.WriteString("[0 0000000000 0000000000 0000000000]\n")
